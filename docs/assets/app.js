@@ -690,6 +690,14 @@ async function retrieveMulti(query, topN) {
   return aggregateParentHits(scored, top);
 }
 
+function renderParentWithHighlight(parentText, childText) {
+  const full = String(parentText || '');
+  const sub = String(childText || '').trim();
+  const idx = sub ? full.indexOf(sub) : -1;
+  if (idx < 0) return esc(full);
+  return esc(full.slice(0, idx)) + `<mark class="ref-hit">${esc(full.slice(idx, idx + sub.length))}</mark>` + esc(full.slice(idx + sub.length));
+}
+
 let ragController = null;
 document.getElementById('ragSend').onclick = async () => {
   if (!kbLoaded || busyCount > 0) return;
@@ -718,7 +726,16 @@ document.getElementById('ragSend').onclick = async () => {
       d.innerHTML =
         `<div class="ref-block-head"><b><span class="ref-key">[${i + 1}]</span>${esc(parent.title)}</b><span class="ref-sub">第 ${child.chunkIdx + 1}/${child.chunkTotal} 段</span></div>` +
         `<div>${esc(snippet)}</div>` +
-        `<div class="ref-block-foot"><span>${scoreText}</span><span>已带入整篇规范</span></div>`;
+        `<div class="ref-block-foot"><span>${scoreText}</span><button type="button" class="ref-toggle" aria-expanded="false">查看整篇规范 ▾</button></div>` +
+        `<div class="ref-parent-body" hidden>${renderParentWithHighlight(parent.text, child.text)}</div>`;
+      const toggleBtn = d.querySelector('.ref-toggle');
+      const fullBody = d.querySelector('.ref-parent-body');
+      toggleBtn.onclick = () => {
+        const expanded = fullBody.hidden;
+        fullBody.hidden = !expanded;
+        toggleBtn.setAttribute('aria-expanded', String(expanded));
+        toggleBtn.textContent = expanded ? '收起整篇规范 ▴' : '查看整篇规范 ▾';
+      };
       citeBox.appendChild(d);
     });
   }

@@ -591,6 +591,35 @@ label:first-child { margin-top: 0; }
   font-size: 12px;
   color: var(--rubric);
 }
+.ref-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--rubric);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ref-toggle:hover { color: var(--ink); }
+.ref-parent-body {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--rubric);
+  background: var(--paper-soft);
+  font-size: 12.5px;
+  line-height: 1.72;
+  color: var(--ink-sec);
+  white-space: pre-wrap;
+}
+.ref-parent-body .ref-hit {
+  background: var(--rubric-tint);
+  color: var(--ink);
+  padding: 1px 2px;
+}
 .empty-tip { font-size: 13px; color: var(--ink-sec); line-height: 1.6; }
 
 .kb-catalog {
