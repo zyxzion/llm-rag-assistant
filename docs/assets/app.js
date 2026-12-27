@@ -1,6 +1,6 @@
-import { esc, renderMD, streamTo, parseJSONLoose } from './markdown.js?v=20261227-clean';
-import { CHUNK_CONFIG, buildParentChildChunks, aggregateParentHits } from './chunker.js?v=20261227-clean';
-import { isStaticDemoHost, streamDemoLLM } from './demo-llm.js?v=20261227-clean';
+import { esc, renderMD, streamTo, parseJSONLoose } from './markdown.js?v=20261228-prompt';
+import { CHUNK_CONFIG, buildParentChildChunks, aggregateParentHits } from './chunker.js?v=20261228-prompt';
+import { isStaticDemoHost, streamDemoLLM } from './demo-llm.js?v=20261228-prompt';
 import {
   DIAG_WELCOME,
   DIAG_SYSTEM,
@@ -14,7 +14,7 @@ import {
   AB_V1,
   AB_V2,
   AB_JUDGE
-} from './prompts.js?v=20261227-clean';
+} from './prompts.js?v=20261228-prompt';
 
 const DATA_VERSION = 'v6';
 const STATIC_DEMO = isStaticDemoHost(window.location.hostname);
@@ -304,8 +304,7 @@ document.getElementById('qcGen').onclick = async () => {
     const userPrompt =
       '根据以下检测数据生成结构化质检报告：\n【批次/产品】' + f.batch +
       '\n【检测范围】' + f.count + '\n【缺陷记录】\n' + f.defects +
-      '\n【其他说明】' + (f.note || '无') +
-      '\n\n报告结构：一、批次判定（合格/让步接收/返工/报废，附依据）；二、缺陷统计分析（数量、占比、分布规律）；三、可能原因分析（结合趋势信息）；四、处置与改进建议（含复检要求）。语气正式。';
+      '\n【其他说明】' + (f.note || '无');
     const messages = [
       { role: 'system', content: QC_SYSTEM },
       { role: 'user', content: userPrompt }
@@ -478,6 +477,7 @@ document.getElementById('mktRun').onclick = async () => {
     }
     const lv = String(data.level || '').toUpperCase();
     const cls = lv === 'A' ? 'a' : lv === 'B' ? 'b' : 'c';
+    const toList = v => Array.isArray(v) ? v : (v ? [String(v)] : []);
     box.innerHTML =
       `<div style="margin-bottom:8px"><span class="pill ${cls}">${esc(lv || '?')} 级客户</span>` +
       `<span style="font-size:12.5px;color:var(--muted)">${esc(data.level_reason || '')}</span></div>` +
@@ -487,8 +487,8 @@ document.getElementById('mktRun').onclick = async () => {
       `<div class="k">数量</div><div>${esc(data.qty || '—')}</div>` +
       `<div class="k">交期</div><div>${esc(data.delivery || '—')}</div>` +
       `<div class="k">价格条款</div><div>${esc(data.price_terms || '—')}</div>` +
-      `<div class="k">信息缺口</div><div>${esc((data.missing || []).join('；') || '无')}</div>` +
-      `<div class="k">跟进动作</div><div>${esc((data.actions || []).join('；') || '—')}</div>` +
+      `<div class="k">信息缺口</div><div>${esc(toList(data.missing).join('；') || '无')}</div>` +
+      `<div class="k">跟进动作</div><div>${esc(toList(data.actions).join('；') || '—')}</div>` +
       '</div>' +
       `<div class="note" style="margin-top:12px">建议话术：${esc(data.reply || '—')}</div>`;
   } catch (err) {
