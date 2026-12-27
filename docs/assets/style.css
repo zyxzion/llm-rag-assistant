@@ -193,7 +193,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   min-height: 600px;
 }
 .sheet-col {
-  padding: 24px 0 26px;
+  padding: 24px 0 16px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -231,7 +231,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 58px 0 24px;
+  padding: 58px 0 16px;
   gap: 20px;
 }
 .rail-caption {
@@ -327,6 +327,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 .chat-shell:focus-within {
   border-color: var(--ink);
+}
+.sheet-col.left .chat-shell {
+  flex: 1;
+  max-height: 560px;
+}
+.sheet-col.left .chat-shell .msgs {
+  flex: 1;
+  height: auto;
+  min-height: 340px;
+  max-height: 460px;
 }
 .chat-shell .msgs {
   height: 310px;
