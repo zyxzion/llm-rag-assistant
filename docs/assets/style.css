@@ -341,8 +341,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   background: transparent;
 }
 .chat-shell .quick-btn {
-  padding: 2px 9px;
-  background: var(--paper-soft);
+  padding: 3px 10px;
+  border-radius: 999px;
+  border-color: transparent;
+  background: #f1eee6;
+}
+.chat-shell .quick-btn:hover {
+  border-color: transparent;
+  background: #e6e1d5;
+  color: var(--ink);
+}
+.chat-shell .quick-btn.ood:hover {
+  border-color: transparent;
+  background: var(--rubric-tint);
+  color: var(--rubric);
 }
 .chat-shell .chatbar {
   margin-top: 0;
@@ -361,32 +373,33 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   overflow-y: auto;
   border: 1px solid var(--rule);
   background: var(--paper-bright);
-  padding: 14px 16px;
+  padding: 18px 18px 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
-.msg { max-width: 94%; }
-.msg .role {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--ink-muted);
-  margin-bottom: 3px;
+.msg {
+  max-width: 82%;
+  width: fit-content;
+  align-self: flex-start;
 }
+.msg .role { display: none; }
 .msg .bubble {
-  padding: 10px 13px;
-  border: 1px solid var(--rule);
-  background: var(--paper-soft);
+  padding: 11px 16px;
+  border: none;
+  border-radius: 18px 18px 18px 6px;
+  background: #eeebe3;
   color: var(--ink);
-  line-height: 1.72;
+  font-size: 14px;
+  line-height: 1.7;
   word-break: break-word;
 }
 .msg.user { align-self: flex-end; }
-.msg.user .role { text-align: right; color: var(--ink-sec); }
 .msg.user .bubble {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: #fffdf8;
+  border: none;
+  border-radius: 18px 18px 6px 18px;
+  background: #ebd1c7;
+  color: var(--ink);
 }
 .msg .error { color: var(--rubric); font-size: 12.5px; display: block; margin-top: 6px; }
 
