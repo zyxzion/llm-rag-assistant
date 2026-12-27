@@ -559,7 +559,7 @@ fetch(dataUrl('data/kb.json'))
       btn.textContent = tag === 'all' ? `全部 (${n})` : `${tag} (${n})`;
     });
     renderKbEmptyState();
-    pushMsg(ragMsgs, 'assistant', `你好，这里收录了 ${KB.length} 篇制造车间生产、工艺研发与客户交付规范。直接输入现场遇到的问题，我会找出对应条款并标注出处。`);
+    pushMsg(ragMsgs, 'assistant', '你好！遇到工艺、设备或质量方面的问题可以直接问我，我会从知识库里帮你查找并附上出处。');
     if (wantEmbedder) ensureEmbedder();
   })
   .catch(() => {
