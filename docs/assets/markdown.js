@@ -24,7 +24,7 @@ export function renderMD(src) {
   let fence = false;
   const closeList = () => {
     if (list) {
-      out += `</${list}>`;
+      out += `</${list.split(' ')[0]}>`;
       list = '';
     }
   };
@@ -94,6 +94,13 @@ export function renderMD(src) {
       continue;
     }
 
+    const subUl = line.match(/^(?: {2,}|\t+)[-*+•]\s+(.*)$/);
+    if (subUl) {
+      openList('ul class="md-sub"');
+      out += `<li>${inline(subUl[1])}</li>`;
+      continue;
+    }
+
     const ul = t.match(/^[-*+•]\s+(.*)$/);
     if (ul) {
       openList('ul');
@@ -103,7 +110,8 @@ export function renderMD(src) {
 
     const ol = t.match(/^(\d{1,2})[.、)](?!\d)\s*(.*)$/);
     if (ol) {
-      openList('ol');
+      const startNum = Number(ol[1]);
+      openList(startNum > 1 && list !== 'ol' ? `ol start="${startNum}"` : 'ol');
       out += `<li>${inline(ol[2])}</li>`;
       continue;
     }

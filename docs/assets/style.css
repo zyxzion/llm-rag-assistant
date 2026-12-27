@@ -748,12 +748,14 @@ label:first-child { margin-top: 0; }
 .md-h2 { font-size: 14.5px; border-bottom: 1px solid var(--rule); padding-bottom: 3px; }
 .md-h3 { font-size: 14px; }
 .md ul, .md ol { margin: 6px 0; padding-left: 22px; }
-.md li { margin: 3px 0; }
+.md ul.md-sub { margin: 2px 0 6px; padding-left: 38px; list-style-type: circle; }
+.md li { margin: 4px 0; }
 .md strong { font-weight: 700; }
 .md code {
-  background: var(--paper);
+  background: rgba(255, 253, 248, 0.85);
   border: 1px solid var(--rule);
-  padding: 1px 4px;
+  border-radius: 4px;
+  padding: 1px 5px;
   font-size: 12px;
   font-family: var(--font-mono);
 }
