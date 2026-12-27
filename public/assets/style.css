@@ -335,14 +335,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 .chat-shell .quick-queries {
   margin-top: 0;
-  padding: 8px 14px;
+  padding: 4px 16px 12px;
   gap: 6px;
-  border-top: 1px solid var(--rule);
-  background: var(--paper-soft);
+  border-top: none;
+  background: transparent;
 }
 .chat-shell .quick-btn {
-  padding: 2px 8px;
-  background: var(--paper-bright);
+  padding: 2px 9px;
+  background: var(--paper-soft);
 }
 .chat-shell .chatbar {
   margin-top: 0;
