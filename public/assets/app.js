@@ -520,9 +520,6 @@ const ragMsgs = document.getElementById('ragMsgs');
 function renderKbEmptyState() {
   const citeBox = document.getElementById('ragCites');
   if (!citeBox) return;
-  const prodDocs = KB.filter(d => (d.tags || []).includes('生产'));
-  const rdDocs = KB.filter(d => (d.tags || []).includes('研发'));
-  const mktDocs = KB.filter(d => (d.tags || []).includes('营销'));
   const chunkCountByParent = new Map();
   for (const c of KB_CHUNKS) {
     chunkCountByParent.set(c.parentId, (chunkCountByParent.get(c.parentId) || 0) + 1);
@@ -534,14 +531,8 @@ function renderKbEmptyState() {
   }).join('');
   citeBox.innerHTML =
     `<div class="ref-block is-empty">` +
-    `<div class="empty-title">知识库收录范围（共 ${KB.length} 篇规范）</div>` +
-    `<div class="empty-list">` +
-    `<span><b>生产 ${prodDocs.length} 篇</b> · 刀具换刀、主轴振纹、液压、点检、夹具、排屑与安全规范</span>` +
-    `<span><b>研发 ${rdDocs.length} 篇</b> · 热处理、挤压、选型、三坐标检测、阳极氧化与试产规范</span>` +
-    `<span><b>营销与交付 ${mktDocs.length} 篇</b> · 客诉处理、询盘报价、打样、变更、包装与现场验收</span>` +
-    `</div>` +
-    `<details class="kb-catalog"><summary>展开查看全部 ${KB.length} 篇目录</summary><div class="kb-cat-list">${catalogItems}</div></details>` +
     `<div class="empty-tip">提问后将在此展示命中的条款片段、相似度及原文参考。</div>` +
+    `<details class="kb-catalog"><summary>查看全部 ${KB.length} 篇知识库目录</summary><div class="kb-cat-list">${catalogItems}</div></details>` +
     `</div>`;
 }
 
