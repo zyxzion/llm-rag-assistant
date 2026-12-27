@@ -537,23 +537,92 @@ let kbFilterTag = 'all';
 let kbLoaded = false;
 const ragMsgs = document.getElementById('ragMsgs');
 
+const TAG_UI = {
+  all: {
+    placeholder: '输入工艺、设备或质量问题，例如：加工表面出现振纹怎么排查？',
+    quick: [
+      { label: '表面振纹', q: '加工表面有振纹是什么原因' },
+      { label: '6061 热处理', q: '6061 固溶时效参数是多少' },
+      { label: '模具下机修', q: '模具用久了什么时候该拆下来修' },
+      { label: '测试拒答', q: '今天长沙天气怎么样', ood: true }
+    ]
+  },
+  生产: {
+    placeholder: '仅在「生产」规范内检索，例如：刀具磨损到什么程度要换刀？',
+    quick: [
+      { label: '换刀标准', q: '刀具什么时候必须换刀？换刀后要做什么' },
+      { label: '表面振纹', q: '加工表面有振纹是什么原因' },
+      { label: '液压油温高', q: '挤压机液压油温偏高怎么排查' },
+      { label: '测试拒答', q: '今天长沙天气怎么样', ood: true }
+    ]
+  },
+  研发: {
+    placeholder: '仅在「研发」规范内检索，例如：6061 固溶时效参数是多少？',
+    quick: [
+      { label: '6061 热处理', q: '6061 固溶时效参数是多少' },
+      { label: '模具下机修', q: '模具用久了什么时候该拆下来修' },
+      { label: '材料选型', q: '6061、6063 和 7075 铝合金怎么选型' },
+      { label: '测试拒答', q: '今天长沙天气怎么样', ood: true }
+    ]
+  },
+  营销: {
+    placeholder: '仅在「营销」规范内检索，例如：客户询盘怎么分 A/B/C 级？',
+    quick: [
+      { label: '客诉响应', q: '客户现场出现安全问题多久必须响应' },
+      { label: '询盘分级', q: 'B2B 客户询盘怎么分 A/B/C 级' },
+      { label: '现场验收', q: '客户现场验收 SAT 需要准备哪些资料' },
+      { label: '测试拒答', q: '今天长沙天气怎么样', ood: true }
+    ]
+  }
+};
+
 function renderKbEmptyState() {
   const citeBox = document.getElementById('ragCites');
   if (!citeBox) return;
+  const wasOpen = Boolean(citeBox.querySelector('details.kb-catalog')?.open);
+  const docs = kbFilterTag === 'all' ? KB : KB.filter(d => (d.tags || []).includes(kbFilterTag));
   const chunkCountByParent = new Map();
   for (const c of KB_CHUNKS) {
     chunkCountByParent.set(c.parentId, (chunkCountByParent.get(c.parentId) || 0) + 1);
   }
-  const catalogItems = KB.map(d => {
+  const catalogItems = docs.map(d => {
     const tag = (d.tags && d.tags[0]) || '通用';
     const cnt = chunkCountByParent.get(d.id) || 1;
     return `<div class="kb-cat-item"><span class="kb-cat-tag">${esc(tag)}</span><span class="kb-cat-title">${esc(d.title)}</span><span class="kb-cat-cnt">${cnt}段</span></div>`;
   }).join('');
+  const tip = kbFilterTag === 'all'
+    ? '提问后将在此展示命中的条款片段、相似度及原文参考。'
+    : `当前仅在「${esc(kbFilterTag)}」分类（${docs.length} 篇）内检索，提问后将展示命中片段与原文参考。`;
+  const summaryText = kbFilterTag === 'all'
+    ? `查看全部 ${docs.length} 篇知识库目录`
+    : `查看「${esc(kbFilterTag)}」分类 ${docs.length} 篇目录`;
   citeBox.innerHTML =
     `<div class="ref-block is-empty">` +
-    `<div class="empty-tip">提问后将在此展示命中的条款片段、相似度及原文参考。</div>` +
-    `<details class="kb-catalog"><summary>查看全部 ${KB.length} 篇知识库目录</summary><div class="kb-cat-list">${catalogItems}</div></details>` +
+    `<div class="empty-tip">${tip}</div>` +
+    `<details class="kb-catalog"${wasOpen ? ' open' : ''}><summary>${summaryText}</summary><div class="kb-cat-list">${catalogItems}</div></details>` +
     `</div>`;
+}
+
+function syncFilterUI() {
+  const cfg = TAG_UI[kbFilterTag] || TAG_UI.all;
+  const input = document.getElementById('ragInput');
+  if (input) input.placeholder = cfg.placeholder;
+  const quickBox = document.getElementById('ragQuickQueries');
+  if (quickBox) {
+    quickBox.innerHTML =
+      `<span class="quick-label">试试问：</span>` +
+      cfg.quick.map(item => `<button type="button" class="quick-btn${item.ood ? ' ood' : ''}" data-fill-rag="${esc(item.q)}">${esc(item.label)}</button>`).join('');
+    quickBox.querySelectorAll('[data-fill-rag]').forEach(btn => {
+      btn.onclick = () => {
+        if (input) input.value = btn.dataset.fillRag;
+        document.getElementById('ragSend').click();
+      };
+    });
+  }
+  const citeBox = document.getElementById('ragCites');
+  if (citeBox && citeBox.querySelector('.ref-block.is-empty')) {
+    renderKbEmptyState();
+  }
 }
 
 fetch(dataUrl('data/kb.json'))
@@ -570,6 +639,7 @@ fetch(dataUrl('data/kb.json'))
       btn.textContent = tag === 'all' ? `全部 (${n})` : `${tag} (${n})`;
     });
     renderKbEmptyState();
+    syncFilterUI();
     pushMsg(ragMsgs, 'assistant', '你好！遇到工艺、设备或质量方面的问题可以直接问我，我会从知识库里帮你查找并附上出处。');
     if (wantEmbedder) ensureEmbedder();
   })
@@ -581,6 +651,7 @@ document.querySelectorAll('#kbFilter button').forEach(b => {
   b.onclick = () => {
     document.querySelectorAll('#kbFilter button').forEach(x => x.classList.toggle('on', x === b));
     kbFilterTag = b.dataset.tag;
+    syncFilterUI();
   };
 });
 
@@ -712,7 +783,10 @@ document.getElementById('ragSend').onclick = async () => {
   citeBox.innerHTML = '';
   if (!hits.length) {
     updateRailDetents(0, true);
-    citeBox.innerHTML = `<div class="ref-block is-refused">未找到足够相关的规范条款（最高相似度低于 ${VEC_MIN_SCORE}），已自动拒答以防误导现场操作。</div>`;
+    const refuseText = kbFilterTag === 'all'
+      ? `未找到足够相关的规范条款（最高相似度低于 ${VEC_MIN_SCORE}），已自动拒答以防误导现场操作。`
+      : `在「${esc(kbFilterTag)}」分类下未找到足够相关的规范条款（最高相似度低于 ${VEC_MIN_SCORE}），可切回「全部」重试，已自动拒答以防误导现场操作。`;
+    citeBox.innerHTML = `<div class="ref-block is-refused">${refuseText}</div>`;
   } else {
     updateRailDetents(hits.length, false);
     hits.forEach((h, i) => {
@@ -777,13 +851,6 @@ document.getElementById('ragSend').onclick = async () => {
     ragMsgs.scrollTop = ragMsgs.scrollHeight;
   }
 };
-document.querySelectorAll('[data-fill-rag]').forEach(btn => {
-  btn.onclick = () => {
-    const input = document.getElementById('ragInput');
-    if (input) input.value = btn.dataset.fillRag;
-    document.getElementById('ragSend').click();
-  };
-});
 document.getElementById('ragInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') {
     e.preventDefault();
