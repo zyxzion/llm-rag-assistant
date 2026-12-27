@@ -18,6 +18,9 @@ import {
 
 const DATA_VERSION = 'v6';
 const STATIC_DEMO = isStaticDemoHost(window.location.hostname);
+const CLOUD_CHAT_API = 'https://1572000409-5ypyqivv85.ap-guangzhou.tencentscf.com';
+const USE_CLOUD_PROXY = STATIC_DEMO && Boolean(CLOUD_CHAT_API);
+const CHAT_API_URL = USE_CLOUD_PROXY ? CLOUD_CHAT_API : '/api/chat';
 const dataUrl = p => `${p}?v=${DATA_VERSION}`;
 const BUSY_BUTTONS = ['diagSend', 'qcGen', 'phmAI', 'mktRun', 'copyRun', 'ragSend', 'abRun'];
 
@@ -28,11 +31,17 @@ const VIEW_META = {
   mkt: '客户询盘整理与多渠道产品文案'
 };
 
-if (STATIC_DEMO) {
+function setRuntimeStatus(text, isDemo = false) {
   const dot = document.getElementById('runtimeDot');
   const txt = document.getElementById('runtimeText');
-  if (dot) dot.classList.add('demo');
-  if (txt) txt.textContent = '在线演示 · 检索本地实时运行';
+  if (dot) dot.classList.toggle('demo', isDemo);
+  if (txt) txt.textContent = text;
+}
+
+if (USE_CLOUD_PROXY) {
+  setRuntimeStatus('云端模型已连接 · 检索本地实时运行', false);
+} else if (STATIC_DEMO) {
+  setRuntimeStatus('在线演示 · 检索本地实时运行', true);
 }
 
 let busyCount = 0;
@@ -47,17 +56,28 @@ function setBusy(delta) {
 }
 
 async function streamLLM({ messages, onDelta, signal, jsonMode }) {
-  if (STATIC_DEMO) {
+  if (STATIC_DEMO && !CLOUD_CHAT_API) {
     return streamDemoLLM({ messages, onDelta, signal, jsonMode });
   }
-  const res = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, jsonMode: Boolean(jsonMode) }),
-    signal
-  });
+  let res;
+  try {
+    res = await fetch(CHAT_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages, jsonMode: Boolean(jsonMode) }),
+      signal
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError' || !USE_CLOUD_PROXY) throw err;
+    setRuntimeStatus('云端暂不可用 · 已切本地演示', true);
+    return streamDemoLLM({ messages, onDelta, signal, jsonMode });
+  }
 
   if (!res.ok) {
+    if (USE_CLOUD_PROXY && (res.status >= 500 || res.status === 404 || res.status === 405)) {
+      setRuntimeStatus('云端暂不可用 · 已切本地演示', true);
+      return streamDemoLLM({ messages, onDelta, signal, jsonMode });
+    }
     const ct = res.headers.get('content-type') || '';
     if (ct.includes('application/json')) {
       const data = await res.json().catch(() => null);

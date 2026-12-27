@@ -17,3 +17,4 @@ Thumbs.db
 _check.js
 *.log
 .vscode/
+scf/*.zip
