@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>轻量化 LLM 与本地 RAG 助手 · 工艺手册工作台</title>
-<link rel="stylesheet" href="assets/style.css?v=20261227-nav">
+<link rel="stylesheet" href="assets/style.css?v=20261227-chat">
 </head>
 <body>
 
@@ -57,20 +57,22 @@
           <div class="embed-status" id="embedStatus">正在准备本地检索模型…</div>
         </div>
 
-        <div class="msgs" id="ragMsgs"></div>
+        <div class="chat-shell">
+          <div class="msgs" id="ragMsgs"></div>
 
-        <div class="quick-queries" aria-label="示例提问">
-          <span class="quick-label">试试这样问：</span>
-          <button type="button" class="quick-btn" data-fill-rag="加工表面有振纹是什么原因">表面振纹怎么查</button>
-          <button type="button" class="quick-btn" data-fill-rag="6061 固溶时效参数是多少">6061 热处理参数</button>
-          <button type="button" class="quick-btn" data-fill-rag="模具用久了什么时候该拆下来修">模具何时下机修</button>
-          <button type="button" class="quick-btn ood" data-fill-rag="今天长沙天气怎么样">无关问题（测试拒答）</button>
-        </div>
+          <div class="quick-queries" aria-label="示例提问">
+            <span class="quick-label">试试这样问：</span>
+            <button type="button" class="quick-btn" data-fill-rag="加工表面有振纹是什么原因">表面振纹怎么查</button>
+            <button type="button" class="quick-btn" data-fill-rag="6061 固溶时效参数是多少">6061 热处理参数</button>
+            <button type="button" class="quick-btn" data-fill-rag="模具用久了什么时候该拆下来修">模具何时下机修</button>
+            <button type="button" class="quick-btn ood" data-fill-rag="今天长沙天气怎么样">无关问题（拒答）</button>
+          </div>
 
-        <div class="chatbar">
-          <input id="ragInput" placeholder="输入工艺、设备或质量问题，例如：加工表面出现振纹怎么排查？" aria-label="RAG 提问输入框">
-          <button type="button" class="btn" id="ragSend">提问</button>
-          <button type="button" class="btn stop" id="ragStop" style="display:none">停止</button>
+          <div class="chatbar">
+            <input id="ragInput" placeholder="输入工艺、设备或质量问题，例如：加工表面出现振纹怎么排查？" aria-label="RAG 提问输入框">
+            <button type="button" class="btn" id="ragSend">提问</button>
+            <button type="button" class="btn stop" id="ragStop" style="display:none">停止</button>
+          </div>
         </div>
       </div>
 
@@ -171,12 +173,14 @@
       <div class="module-body">
         <div class="grid">
           <div>
-            <div class="msgs" id="diagMsgs"></div>
-            <div class="chatbar">
-              <textarea id="diagInput" placeholder="例如：3号加工中心主轴高速运转有异响，温度偏高，加工表面出现振纹…" aria-label="故障描述输入"></textarea>
-              <button type="button" class="btn" id="diagSend">发送</button>
-              <button type="button" class="btn stop" id="diagStop" style="display:none">停止</button>
-              <button type="button" class="btn ghost" id="diagClear">清空</button>
+            <div class="chat-shell">
+              <div class="msgs" id="diagMsgs"></div>
+              <div class="chatbar">
+                <textarea id="diagInput" placeholder="例如：3号加工中心主轴高速运转有异响，温度偏高，加工表面出现振纹…" aria-label="故障描述输入"></textarea>
+                <button type="button" class="btn" id="diagSend">发送</button>
+                <button type="button" class="btn stop" id="diagStop" style="display:none">停止</button>
+                <button type="button" class="btn ghost" id="diagClear">清空</button>
+              </div>
             </div>
             <div class="hint">回答由模型生成，仅供参考；实际操作以设备手册与安全规程为准。</div>
           </div>
