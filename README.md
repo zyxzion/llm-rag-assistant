@@ -1,6 +1,6 @@
 # 轻量化 LLM 与本地 RAG 助手
 
-> **在线交互演示（永久可访问）**：<https://zyxzion.github.io/zyx/>（GitHub Pages 静态托管：浏览器本地 `bge-small-zh-v1.5` 父子切块向量检索与离线评估图表真实运行；大模型生成部分在无 `/api/chat` 代理时自动切换静态演示响应，接入 EdgeOne Pages 或本地 `node dev-server.js` 可启用实时流式生成。）
+> **在线交互演示（永久可访问）**：<https://zyxzion.github.io/llm-rag-assistant/>（GitHub Pages 静态托管：浏览器本地 `bge-small-zh-v1.5` 父子切块向量检索与离线评估图表真实运行；大模型生成部分在无 `/api/chat` 代理时自动切换静态演示响应，接入 EdgeOne Pages 或本地 `node dev-server.js` 可启用实时流式生成。）
 
 面向制造场景的轻量级单页应用，包含生产、营销、研发三类常用工具，以及离线评估和 Prompt A/B 实验。后端仅保留一个 `/api/chat` 转发函数（腾讯云 EdgeOne Pages 边缘函数），API Key 仅保存在服务端环境变量中。
 

@@ -16,7 +16,7 @@ Demonstrate an end-to-end industrial AI workbench that runs real browser-side se
 Unlike mock AI demos or bloated multi-service stacks, every retrieval score in the RAG workbench is computed live inside the visitor's browser over 11 manufacturing SOP parent docs split into 22 overlapping child chunks (120-char cap + 1-sentence overlap, full parent backfill, 0.45 refusal threshold, keyword fallback), backed by reproducible Python offline benchmarks (`ml/eval_rag.py`, `ml/train_phm.py`) and zero-build static deployment.
 
 ## Operating Context
-Viewed primarily on desktop/laptop browsers (1280px–1920px, including 1366/1440px office screens) and occasionally mobile phones via QR/resume link. Dual-hosted: permanent GitHub Pages interactive demo (`https://zyxzion.github.io/zyx/`, real browser BGE retrieval + local demo LLM responses) and Tencent EdgeOne Pages / local `node dev-server.js` (live `/api/chat` SSE proxy keeping `LLM_API_KEY` server-side).
+Viewed primarily on desktop/laptop browsers (1280px–1920px, including 1366/1440px office screens) and occasionally mobile phones via QR/resume link. Dual-hosted: permanent GitHub Pages interactive demo (`https://zyxzion.github.io/llm-rag-assistant/`, real browser BGE retrieval + local demo LLM responses) and Tencent EdgeOne Pages / local `node dev-server.js` (live `/api/chat` SSE proxy keeping `LLM_API_KEY` server-side).
 
 ## Capabilities and Constraints
 - Must preserve all 4 functional domains and 7 working tools:
@@ -33,7 +33,7 @@ Viewed primarily on desktop/laptop browsers (1280px–1920px, including 1366/144
 - 11 manufacturing SOP parent docs (`public/data/kb.json`, avg 165 chars) split into 22 overlapping child chunks (`public/assets/chunker.js`)
 - Reproducible RAG eval (`public/data/rag_eval.json`): 20 queries (6 synonym rewrites), BGE Parent-Child `Hit@1 1.000 / Hit@3 1.000 / MRR 1.000` (keyword baseline `0.950 / 1.000 / 0.975`, in-domain min cosine `0.521`)
 - Synthetic 40-device PHM benchmark (`public/data/metrics.json`): GroupShuffle 28 train / 12 test, GroupKFold threshold tuning, Ridge RUL MAE `6.76h` (clearly labeled synthetic)
-- Live GitHub Pages demo (`https://zyxzion.github.io/zyx/`) and open-source repo (`https://github.com/zyxzion/zyx`)
+- Live GitHub Pages demo (`https://zyxzion.github.io/llm-rag-assistant/`) and open-source repo (`https://github.com/zyxzion/llm-rag-assistant`)
 
 ## Product Principles
 - Show the real mechanism immediately: live parent-child retrieval, matched child chunks, scores, and refusal boundaries speak louder than marketing claims.
