@@ -264,17 +264,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   background: var(--rubric);
   color: #fffdf8;
 }
-.detent-key.is-gate {
-  margin-top: auto;
-  width: 46px;
-  border-color: var(--ink);
-  color: var(--ink);
-}
-.detent-key.is-gate.is-filled {
-  border-color: var(--rubric);
-  background: var(--rubric);
-  color: #fffdf8;
-}
 
 /* Filter Bar & Status */
 .toolbar-row {
@@ -904,7 +893,6 @@ tr.best td:first-child { color: var(--pass); font-weight: 700; }
     gap: 10px;
   }
   .rail-caption { writing-mode: horizontal-tb; letter-spacing: 0.06em; margin: 0 6px 0 0; }
-  .detent-key.is-gate { margin-top: 0; margin-left: auto; }
   .grid, .grid2, .metrics, .steps { grid-template-columns: 1fr; }
   .kv { grid-template-columns: 1fr; gap: 2px 0; }
   .kv .k { margin-top: 8px; }

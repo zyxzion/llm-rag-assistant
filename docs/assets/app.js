@@ -166,22 +166,14 @@ document.querySelectorAll('[data-jump-tab]').forEach(btn => {
 
 function updateRailDetents(hitCount, refused) {
   document.querySelectorAll('#ragRail .detent-key').forEach(btn => {
-    const key = btn.dataset.key;
-    if (key === 'gate') {
-      btn.classList.toggle('is-filled', Boolean(refused));
-    } else {
-      const n = Number(key);
-      btn.classList.toggle('is-filled', !refused && n >= 1 && n <= hitCount);
-    }
+    const n = Number(btn.dataset.key);
+    btn.classList.toggle('is-filled', !refused && n >= 1 && n <= hitCount);
   });
 }
 
 document.querySelectorAll('#ragRail .detent-key').forEach(btn => {
   btn.onclick = () => {
-    const key = btn.dataset.key;
-    const target = key === 'gate'
-      ? document.querySelector('#ragCites .ref-block.is-refused')
-      : document.querySelector(`#ragCites .ref-block[data-cite-idx="${key}"]`);
+    const target = document.querySelector(`#ragCites .ref-block[data-cite-idx="${btn.dataset.key}"]`);
     if (!target) return;
     document.querySelectorAll('#ragCites .ref-block.is-active').forEach(el => el.classList.remove('is-active'));
     target.classList.add('is-active');
