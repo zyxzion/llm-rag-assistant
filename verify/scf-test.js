@@ -47,13 +47,16 @@ try {
     });
   };
 
-  await test('OPTIONS 合法 Origin 返回 204 与 CORS 头', async () => {
+  await test('OPTIONS 合法 Origin 返回 204 与 CORS 头（含 X-Trace-Id）', async () => {
     const r = await req('/api/chat', {
       method: 'OPTIONS',
       headers: { Origin: 'https://zyxzion.github.io' }
     });
     assert.equal(r.status, 204);
     assert.equal(r.headers.get('access-control-allow-origin'), 'https://zyxzion.github.io');
+    assert.match(r.headers.get('access-control-allow-headers') || '', /X-Trace-Id/);
+    assert.match(r.headers.get('access-control-expose-headers') || '', /X-Trace-Id/);
+    assert.ok(r.headers.get('x-trace-id'));
   });
 
   await test('OPTIONS 非法 Origin 返回 403 且无 CORS 头', async () => {
@@ -124,6 +127,31 @@ try {
     const sent = JSON.parse(lastUpstreamCall.init.body);
     assert.equal(sent.stream, true);
     assert.deepEqual(sent.response_format, { type: 'json_object' });
+    assert.ok(r.headers.get('x-trace-id'));
+  });
+
+  await test('JSON body traceId 兼容并在上游瞬时 503 时重试 1 次成功', async () => {
+    currentEnv = { LLM_API_KEY: 'secret-test-key-xyz' };
+    let calls = 0;
+    const prev = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      calls += 1;
+      assert.equal(init.headers['X-Trace-Id'], 'tr-body-002');
+      if (calls === 1) return new Response('busy', { status: 503 });
+      return prev(url, init);
+    };
+    try {
+      const r = await req('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://zyxzion.github.io' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: '重试' }], traceId: 'tr-body-002' })
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get('x-trace-id'), 'tr-body-002');
+      assert.equal(calls, 2);
+    } finally {
+      globalThis.fetch = prev;
+    }
   });
 
   console.log(`\n=== 结果: ${passed} 项全部通过 ===`);

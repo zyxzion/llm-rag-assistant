@@ -17,9 +17,19 @@ const RATE_LIMIT_MAX = 30;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const ALLOWED_ROLES = new Set(['system', 'user', 'assistant']);
 const ALLOWED_PATHS = new Set(['/', '/api/chat']);
+const RETRY_STATUSES = new Set([502, 503, 504]);
+const TRACE_ID_RE = /^[A-Za-z0-9._-]{4,64}$/;
 
 // shortcut: 进程内限流仅对单实例有效，高并发时换 Redis / KV
 const rateBuckets = new Map();
+
+function resolveTraceId(headerVal, bodyVal) {
+  const h = typeof headerVal === 'string' ? headerVal.trim() : '';
+  if (TRACE_ID_RE.test(h)) return h;
+  const b = typeof bodyVal === 'string' ? bodyVal.trim() : '';
+  if (TRACE_ID_RE.test(b)) return b;
+  return `tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function getAllowedOrigins(env) {
   const raw = String(env.ALLOWED_ORIGINS || '').trim();
@@ -43,7 +53,8 @@ function applyCorsHeaders(res, origin) {
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Trace-Id');
+  res.setHeader('Access-Control-Expose-Headers', 'X-Trace-Id');
   res.setHeader('Access-Control-Max-Age', '3600');
 }
 
@@ -72,8 +83,9 @@ function checkRateLimit(ip) {
   return true;
 }
 
-function sendJson(res, status, data, origin, allowed) {
+function sendJson(res, status, data, origin, allowed, traceId = '') {
   if (origin && allowed) applyCorsHeaders(res, origin);
+  if (traceId) res.setHeader('X-Trace-Id', traceId);
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(data));
@@ -145,19 +157,21 @@ function createRequestListener(options = {}) {
     const pathname = normalizePath(req.url);
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     const originOk = isOriginAllowed(origin, env);
+    let traceId = resolveTraceId(req.headers['x-trace-id']);
 
     if (!ALLOWED_PATHS.has(pathname)) {
-      sendJson(res, 404, { error: 'Not Found' }, origin, originOk);
+      sendJson(res, 404, { error: 'Not Found' }, origin, originOk, traceId);
       return;
     }
 
     if (origin && !originOk) {
-      sendJson(res, 403, { error: 'Origin not allowed' }, origin, false);
+      sendJson(res, 403, { error: 'Origin not allowed' }, origin, false, traceId);
       return;
     }
 
     if (method === 'OPTIONS') {
       if (origin) applyCorsHeaders(res, origin);
+      res.setHeader('X-Trace-Id', traceId);
       res.statusCode = 204;
       res.end();
       return;
@@ -167,23 +181,23 @@ function createRequestListener(options = {}) {
       sendJson(res, 200, {
         ok: Boolean(env.LLM_API_KEY),
         model: env.LLM_MODEL || DEFAULT_MODEL
-      }, origin, true);
+      }, origin, true, traceId);
       return;
     }
 
     if (method !== 'POST') {
-      sendJson(res, 405, { error: 'Method Not Allowed' }, origin, true);
+      sendJson(res, 405, { error: 'Method Not Allowed' }, origin, true, traceId);
       return;
     }
 
     const apiKey = env.LLM_API_KEY;
     if (!apiKey) {
-      sendJson(res, 503, { error: '服务端未配置 LLM_API_KEY，请在环境变量中设置' }, origin, true);
+      sendJson(res, 503, { error: '服务端未配置 LLM_API_KEY，请在环境变量中设置' }, origin, true, traceId);
       return;
     }
 
     if (!checkRateLimit(getClientIp(req))) {
-      sendJson(res, 429, { error: '请求过于频繁，请稍后再试' }, origin, true);
+      sendJson(res, 429, { error: '请求过于频繁，请稍后再试' }, origin, true, traceId);
       return;
     }
 
@@ -192,16 +206,19 @@ function createRequestListener(options = {}) {
       body = await readJsonBody(req);
     } catch (err) {
       if (err?.message === 'BODY_TOO_LARGE') {
-        sendJson(res, 413, { error: '请求体过大' }, origin, true);
+        sendJson(res, 413, { error: '请求体过大' }, origin, true, traceId);
       } else {
-        sendJson(res, 400, { error: '请求体不是有效 JSON' }, origin, true);
+        sendJson(res, 400, { error: '请求体不是有效 JSON' }, origin, true, traceId);
       }
       return;
     }
 
+    // 兼容未传自定义 X-Trace-Id 请求头的跨域客户端（如 GitHub Pages → SCF）
+    traceId = resolveTraceId(req.headers['x-trace-id'], body?.traceId);
+
     const invalid = validateMessages(body?.messages);
     if (invalid) {
-      sendJson(res, 400, { error: invalid }, origin, true);
+      sendJson(res, 400, { error: invalid }, origin, true, traceId);
       return;
     }
 
@@ -223,31 +240,38 @@ function createRequestListener(options = {}) {
     };
     res.on('close', onClose);
 
+    const fetchInit = {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'X-Trace-Id': traceId
+      },
+      body: JSON.stringify(payload),
+      signal: abortController.signal
+    };
+
     try {
-      const upstream = await fetch(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`
-        },
-        body: JSON.stringify(payload),
-        signal: abortController.signal
-      });
+      let upstream = await fetch(`${baseUrl}/chat/completions`, fetchInit);
+      if (RETRY_STATUSES.has(upstream.status) && !abortController.signal.aborted) {
+        upstream = await fetch(`${baseUrl}/chat/completions`, fetchInit);
+      }
 
       if (!upstream.ok) {
         const snippet = (await upstream.text()).slice(0, 300);
-        console.error('[scf/chat] upstream error', upstream.status, snippet);
+        console.error('[scf/chat] upstream error', traceId, upstream.status, snippet);
         const status = upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502;
-        sendJson(res, status, { error: `上游模型服务返回异常（HTTP ${upstream.status}）` }, origin, true);
+        sendJson(res, status, { error: `上游模型服务返回异常（HTTP ${upstream.status}）` }, origin, true, traceId);
         return;
       }
 
       if (!upstream.body) {
-        sendJson(res, 502, { error: '上游响应流为空' }, origin, true);
+        sendJson(res, 502, { error: '上游响应流为空' }, origin, true, traceId);
         return;
       }
 
       if (origin) applyCorsHeaders(res, origin);
+      res.setHeader('X-Trace-Id', traceId);
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -263,14 +287,15 @@ function createRequestListener(options = {}) {
     } catch (err) {
       if (err?.name === 'AbortError') {
         if (!res.writableEnded) {
+          res.setHeader('X-Trace-Id', traceId);
           res.statusCode = 499;
           res.end();
         }
         return;
       }
-      console.error('[scf/chat] error:', err?.message || err);
+      console.error('[scf/chat] error:', traceId, err?.message || err);
       if (!res.headersSent) {
-        sendJson(res, 502, { error: '模型服务连接失败，请稍后重试' }, origin, true);
+        sendJson(res, 502, { error: '模型服务连接失败，请稍后重试' }, origin, true, traceId);
       } else if (!res.writableEnded) {
         res.end();
       }

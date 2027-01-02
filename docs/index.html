@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>轻量化 LLM 与本地 RAG 助手 · 工艺手册工作台</title>
-<link rel="stylesheet" href="assets/style.css?v=20261228-rail">
+<link rel="stylesheet" href="assets/style.css?v=20270102-harness">
 </head>
 <body>
 
@@ -26,7 +26,7 @@
     <span>向量模型 <b>bge-small-zh</b></span>
     <span id="specIndex">知识库 <b>30 篇 / 81 块</b>（父子切块）</span>
     <span id="specHit1">召回 Hit@1 <b>0.950</b></span>
-    <span class="spec-gate">拒答线 <b>≥ 0.45</b></span>
+    <span class="spec-gate">双信号门控 <b>0.58 / 0.61</b></span>
   </div>
   <div class="spec-actions">
     <span class="runtime-pill" id="runtimeMode">
@@ -86,7 +86,7 @@
       <aside class="sheet-col right" aria-label="参考来源">
         <div class="col-head">
           <h2>参考来源</h2>
-          <span class="col-meta">最多展示 3 条 · 相似度 ≥ 0.45</span>
+          <span class="col-meta">最多展示 3 条 · BM25+向量 RRF</span>
         </div>
         <div id="ragCites">
           <div class="ref-block is-empty">
@@ -146,7 +146,7 @@
       <div class="module-body">
         <div class="kv">
           <div class="k">模拟数据</div><div>「生产制造」中的预测性维护看板使用 48h 模拟振动/温度曲线演示告警与趋势外推，实际落地需接入设备真实传感器数据。</div>
-          <div class="k">检索局限</div><div id="evalLimitText">当前为 30 篇父文档 / 81 个子块 / 40 条查询，BGE 向量检索 Hit@1 = 0.950（关键词基线 0.825），仍有 1 条口语查询未进 Top-3；后续可补 BM25+向量混合检索与 Rerank。</div>
+          <div class="k">检索局限</div><div id="evalLimitText">当前为 30 篇父文档 / 81 个子块 / 40 条域内查询，混合 RRF Hit@1 = 0.950（关键词基线 0.825），Top-3 未命中 1 条；并在 20 条域外/注入查询上用精确 AUROC 0.9487 校准双信号门控 0.58/0.61（误放行率 0.0%，注入拦截 4/4）。</div>
           <div class="k">限流保护</div><div>前端按钮互斥防连点，服务端 `/api/chat` 限制单 IP 频率并校验来源与输入长度。</div>
         </div>
       </div>
@@ -303,6 +303,6 @@
   </section>
 </main>
 
-<script type="module" src="assets/app.js?v=20261228-rail"></script>
+<script type="module" src="assets/app.js?v=20270102-harness"></script>
 </body>
 </html>

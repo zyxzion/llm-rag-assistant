@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run all verification suites
+        run: npm run test:all
+
+      - name: Ensure docs/ mirrors public/
+        run: |
+          npm run sync:pages
+          git diff --exit-code docs/

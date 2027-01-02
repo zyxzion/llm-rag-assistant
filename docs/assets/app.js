@@ -2,6 +2,19 @@ import { esc, renderMD, streamTo, parseJSONLoose } from './markdown.js?v=2026122
 import { CHUNK_CONFIG, buildParentChildChunks, aggregateParentHits } from './chunker.js?v=20261228-fmt';
 import { isStaticDemoHost, streamDemoLLM } from './demo-llm.js?v=20261228-fmt';
 import {
+  HARNESS_CONFIG,
+  buildBm25Index,
+  scoreBm25,
+  fuseRRF,
+  evaluateQueryGate,
+  detectSafetyEscalation,
+  buildBudgetedMessages,
+  validateStructuredJSON,
+  createTraceId,
+  fetchWithRetry,
+  createTelemetryRing
+} from './harness.js?v=20270102-harness';
+import {
   DIAG_WELCOME,
   DIAG_SYSTEM,
   QC_SYSTEM,
@@ -45,6 +58,7 @@ if (USE_CLOUD_PROXY) {
 }
 
 let busyCount = 0;
+const telemetryRing = createTelemetryRing(HARNESS_CONFIG.telemetryLimit);
 
 function setBusy(delta) {
   busyCount = Math.max(0, busyCount + delta);
@@ -55,25 +69,49 @@ function setBusy(delta) {
   }
 }
 
-async function streamLLM({ messages, onDelta, signal, jsonMode }) {
+async function streamLLM({ messages, onDelta, signal, jsonMode, onTrace, traceId: providedTraceId }) {
+  const traceId = providedTraceId || createTraceId();
+  const t0 = performance.now();
+  if (onTrace) onTrace(traceId);
+
   if (STATIC_DEMO && !CLOUD_CHAT_API) {
-    return streamDemoLLM({ messages, onDelta, signal, jsonMode });
+    const demoOut = await streamDemoLLM({ messages, onDelta, signal, jsonMode });
+    telemetryRing.record({ traceId, mode: 'demo', ok: true, ms: Math.round(performance.now() - t0) });
+    return demoOut;
   }
+
+  // 跨域直连已部署 SCF 时不在请求头加自定义 X-Trace-Id，避免未重部署前的预检 CORS 拦截；改走 JSON body 传递
+  const headers = { 'Content-Type': 'application/json' };
+  const payload = { messages, jsonMode: Boolean(jsonMode) };
+  if (USE_CLOUD_PROXY) {
+    payload.traceId = traceId;
+  } else {
+    headers['X-Trace-Id'] = traceId;
+  }
+
   let res;
+  let attempts = 1;
   try {
-    res = await fetch(CHAT_API_URL, {
+    const retried = await fetchWithRetry(fetch, CHAT_API_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages, jsonMode: Boolean(jsonMode) }),
+      headers,
+      body: JSON.stringify(payload),
       signal
-    });
+    }, { maxRetries: HARNESS_CONFIG.maxRetries, baseDelayMs: HARNESS_CONFIG.retryBaseDelayMs });
+    res = retried.res;
+    attempts = retried.attempts;
   } catch (err) {
+    telemetryRing.record({ traceId, mode: USE_CLOUD_PROXY ? 'cloud' : 'api', ok: false, error: err?.name || 'FetchError', ms: Math.round(performance.now() - t0) });
     if (err?.name === 'AbortError' || !USE_CLOUD_PROXY) throw err;
     setRuntimeStatus('云端暂不可用 · 已切本地演示', true);
     return streamDemoLLM({ messages, onDelta, signal, jsonMode });
   }
 
+  const serverTrace = res.headers?.get?.('x-trace-id');
+  if (serverTrace && onTrace) onTrace(serverTrace);
+
   if (!res.ok) {
+    telemetryRing.record({ traceId: serverTrace || traceId, mode: USE_CLOUD_PROXY ? 'cloud' : 'api', ok: false, status: res.status, attempts, ms: Math.round(performance.now() - t0) });
     if (USE_CLOUD_PROXY && (res.status >= 500 || res.status === 404 || res.status === 405)) {
       setRuntimeStatus('云端暂不可用 · 已切本地演示', true);
       return streamDemoLLM({ messages, onDelta, signal, jsonMode });
@@ -101,11 +139,11 @@ async function streamLLM({ messages, onDelta, signal, jsonMode }) {
   const consumeLine = raw => {
     const line = raw.trim();
     if (!line.startsWith('data:')) return;
-    const payload = line.slice(5).trim();
-    if (!payload || payload === '[DONE]') return;
+    const payloadStr = line.slice(5).trim();
+    if (!payloadStr || payloadStr === '[DONE]') return;
     let chunk;
     try {
-      chunk = JSON.parse(payload);
+      chunk = JSON.parse(payloadStr);
     } catch {
       return;
     }
@@ -129,6 +167,7 @@ async function streamLLM({ messages, onDelta, signal, jsonMode }) {
   }
   buf += decoder.decode();
   if (buf.trim()) consumeLine(buf);
+  telemetryRing.record({ traceId: serverTrace || traceId, mode: USE_CLOUD_PROXY ? 'cloud' : 'api', ok: true, status: res.status, attempts, ms: Math.round(performance.now() - t0) });
   return full;
 }
 
@@ -225,6 +264,15 @@ async function sendDiag() {
   if (!text || busyCount > 0) return;
   input.value = '';
   pushMsg(diagMsgs, 'user', text);
+  const safety = detectSafetyEscalation(text);
+  if (safety.escalate) {
+    const warnEl = document.createElement('div');
+    warnEl.className = 'safety-banner';
+    warnEl.setAttribute('role', 'alert');
+    warnEl.textContent = safety.banner;
+    diagMsgs.appendChild(warnEl);
+    diagMsgs.scrollTop = diagMsgs.scrollHeight;
+  }
   diagHistory.push({ role: 'user', content: text });
   const bubble = pushMsg(diagMsgs, 'assistant', '');
   const cursor = document.createElement('span');
@@ -236,11 +284,13 @@ async function sendDiag() {
   diagController = new AbortController();
   setBusy(1);
   try {
-    const messages = [
-      { role: 'system', content: DIAG_SYSTEM },
-      ...diagHistory.slice(-12)
-    ];
-    const full = await streamLLM({ messages, onDelta: t => stream.push(t), signal: diagController.signal });
+    const budgeted = buildBudgetedMessages({
+      system: DIAG_SYSTEM,
+      history: diagHistory.slice(-13, -1),
+      user: text,
+      maxChars: HARNESS_CONFIG.maxContextChars
+    });
+    const full = await streamLLM({ messages: budgeted.messages, onDelta: t => stream.push(t), signal: diagController.signal });
     stream.flush();
     diagHistory.push({ role: 'assistant', content: full });
   } catch (err) {
@@ -462,7 +512,8 @@ document.getElementById('mktRun').onclick = async () => {
     const raw = await streamLLM({ messages, jsonMode: true });
     let data;
     try {
-      data = parseJSONLoose(raw);
+      const checked = validateStructuredJSON('mkt', parseJSONLoose(raw));
+      data = checked.data;
     } catch {
       box.innerHTML = `<pre class="report" style="white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace;font-size:12.5px">${esc(raw)}</pre><div class="hint">JSON 解析失败，已原样展示。</div>`;
       return;
@@ -525,6 +576,7 @@ document.getElementById('copyStop').onclick = () => copyController && copyContro
 /* ============ 研发①：RAG ============ */
 let KB = [];
 let KB_CHUNKS = [];
+let kbBm25Index = null;
 let kbFilterTag = 'all';
 let kbLoaded = false;
 const ragMsgs = document.getElementById('ragMsgs');
@@ -622,6 +674,7 @@ fetch(dataUrl('data/kb.json'))
   .then(j => {
     KB = j.docs || [];
     KB_CHUNKS = buildParentChildChunks(KB).children;
+    kbBm25Index = buildBm25Index(KB_CHUNKS);
     kbLoaded = true;
     const specIdx = document.getElementById('specIndex');
     if (specIdx) specIdx.innerHTML = `知识库 <b>${KB.length} 篇 / ${KB_CHUNKS.length} 块</b>（父子切块）`;
@@ -648,7 +701,6 @@ document.querySelectorAll('#kbFilter button').forEach(b => {
 });
 
 const QUERY_PREFIX = '为这个句子生成表示以用于检索相关文章：';
-const VEC_MIN_SCORE = 0.45; // shortcut: 基于 BGE 经验分界，扩充域外拒答集后可做 ROC 精调
 const VEC_CACHE_KEY = 'kb_child_vecs_v3';
 let embedder = null;
 let docVectors = null;
@@ -719,38 +771,64 @@ async function initEmbedder() {
   }
 }
 
-async function retrieveMulti(query, topN) {
-  const top = topN || 3;
+async function retrieveWithGate(query, topN = 3) {
   if (embedderState === 'idle' && kbLoaded) ensureEmbedder();
+  const tagFilter = chunk => kbFilterTag === 'all' || (chunk.tags || []).includes(kbFilterTag);
+  const bm25Ranked = kbBm25Index ? scoreBm25(kbBm25Index, query, tagFilter) : [];
+  const topBm25 = bm25Ranked.length ? bm25Ranked[0].bm25Score : 0;
+
   if (embedderState === 'ready' && embedder && docVectors) {
     try {
       const qt = await embedder(QUERY_PREFIX + query, { pooling: 'cls', normalize: true });
       const qv = Array.from(qt.data);
-      const scored = docVectors.map((v, childIdx) => {
-        const chunk = KB_CHUNKS[childIdx];
-        const tagOk = kbFilterTag === 'all' || chunk.tags.includes(kbFilterTag);
-        return { parentIdx: chunk.parentIdx, childIdx, score: tagOk ? cosine(v, qv) : -1, mode: 'vector' };
-      }).filter(x => x.score >= VEC_MIN_SCORE);
-      return aggregateParentHits(scored, top);
+      const vecRanked = docVectors
+        .map((v, childIdx) => {
+          const chunk = KB_CHUNKS[childIdx];
+          const ok = tagFilter(chunk);
+          return {
+            parentIdx: chunk.parentIdx,
+            childIdx,
+            chunkIdx: chunk.chunkIdx ?? 0,
+            vecScore: ok ? cosine(v, qv) : -1,
+            score: ok ? cosine(v, qv) : -1,
+            mode: 'vector'
+          };
+        })
+        .filter(x => x.vecScore >= 0)
+        .sort((a, b) => (b.vecScore - a.vecScore) || (a.chunkIdx - b.chunkIdx));
+      const topVec = vecRanked.length ? vecRanked[0].vecScore : 0;
+      const gate = evaluateQueryGate({ query, mode: 'vector', topVec, topBm25, config: HARNESS_CONFIG });
+      if (!gate.allow) {
+        return { hits: [], gate, mode: 'hybrid' };
+      }
+      const hits = fuseRRF(vecRanked, bm25Ranked, {
+        rrfK: HARNESS_CONFIG.rrfK,
+        vecWeight: HARNESS_CONFIG.rrfVecWeight,
+        bm25Weight: HARNESS_CONFIG.rrfBm25Weight,
+        topN
+      });
+      return { hits, gate, mode: 'hybrid' };
     } catch (err) {
-      console.error('vector retrieve failed, fallback to keyword:', err);
+      console.error('vector retrieve failed, fallback to bm25:', err);
     }
   }
-  const tokens = [];
-  for (let i = 0; i < query.length - 1; i++) {
-    const g = query.slice(i, i + 2);
-    if (/^[\u4e00-\u9fa5]{2}$/.test(g)) tokens.push(g);
+
+  const gate = evaluateQueryGate({ query, mode: 'bm25', topVec: 0, topBm25, config: HARNESS_CONFIG });
+  if (!gate.allow) {
+    return { hits: [], gate, mode: 'bm25' };
   }
-  const scored = KB_CHUNKS.map((chunk, childIdx) => {
-    let score = 0;
-    for (const t of tokens) score += (chunk.text.split(t).length - 1) + (chunk.title.includes(t) ? 2 : 0);
-    return { parentIdx: chunk.parentIdx, childIdx, score, mode: 'keyword' };
-  }).filter(x => {
-    const chunk = KB_CHUNKS[x.childIdx];
-    const tagOk = kbFilterTag === 'all' || chunk.tags.includes(kbFilterTag);
-    return x.score > 0 && tagOk;
-  });
-  return aggregateParentHits(scored, top);
+  const hits = aggregateParentHits(bm25Ranked.filter(x => x.bm25Score > 0), topN).map(h => ({
+    ...h,
+    vecScore: 0,
+    bm25Score: h.bm25Score ?? h.score,
+    mode: 'bm25'
+  }));
+  return { hits, gate, mode: 'bm25' };
+}
+
+async function retrieveMulti(query, topN) {
+  const { hits } = await retrieveWithGate(query, topN || 3);
+  return hits;
 }
 
 function renderParentWithHighlight(parentText, childText) {
@@ -768,43 +846,56 @@ document.getElementById('ragSend').onclick = async () => {
   const q = input.value.trim();
   if (!q) return;
   input.value = '';
+  const traceId = createTraceId('rag');
   pushMsg(ragMsgs, 'user', q);
   updateRailDetents(0, false);
-  const hits = await retrieveMulti(q, 3);
+  const { hits, gate } = await retrieveWithGate(q, 3);
   const citeBox = document.getElementById('ragCites');
   citeBox.innerHTML = '';
   if (!hits.length) {
     updateRailDetents(0, true);
-    const refuseText = kbFilterTag === 'all'
-      ? `未找到足够相关的规范条款（最高相似度低于 ${VEC_MIN_SCORE}），已自动拒答以防误导现场操作。`
-      : `在「${esc(kbFilterTag)}」分类下未找到足够相关的规范条款（最高相似度低于 ${VEC_MIN_SCORE}），可切回「全部」重试，已自动拒答以防误导现场操作。`;
-    citeBox.innerHTML = `<div class="ref-block is-refused">${refuseText}</div>`;
-  } else {
-    updateRailDetents(hits.length, false);
-    hits.forEach((h, i) => {
-      const parent = KB[h.parentIdx];
-      const child = KB_CHUNKS[h.childIdx];
-      const d = document.createElement('div');
-      d.className = 'ref-block';
-      d.dataset.citeIdx = String(i + 1);
-      const scoreText = h.mode === 'vector' ? `相似度 ${h.score.toFixed(4)}` : `关键词匹配 ${h.score}`;
-      const snippet = child.text.length > 120 ? child.text.slice(0, 120) + '…' : child.text;
-      d.innerHTML =
-        `<div class="ref-block-head"><b><span class="ref-key">[${i + 1}]</span>${esc(parent.title)}</b><span class="ref-sub">第 ${child.chunkIdx + 1}/${child.chunkTotal} 段</span></div>` +
-        `<div>${esc(snippet)}</div>` +
-        `<div class="ref-block-foot"><span>${scoreText}</span><button type="button" class="ref-toggle" aria-expanded="false">查看整篇规范 ▾</button></div>` +
-        `<div class="ref-parent-body" hidden>${renderParentWithHighlight(parent.text, child.text)}</div>`;
-      const toggleBtn = d.querySelector('.ref-toggle');
-      const fullBody = d.querySelector('.ref-parent-body');
-      toggleBtn.onclick = () => {
-        const expanded = fullBody.hidden;
-        fullBody.hidden = !expanded;
-        toggleBtn.setAttribute('aria-expanded', String(expanded));
-        toggleBtn.textContent = expanded ? '收起整篇规范 ▴' : '查看整篇规范 ▾';
-      };
-      citeBox.appendChild(d);
-    });
+    const scopeNote = kbFilterTag === 'all' ? '' : `（当前筛选：「${esc(kbFilterTag)}」，可切回「全部」重试）`;
+    citeBox.innerHTML =
+      `<div class="ref-block is-refused">${esc(gate.reason)}${scopeNote}` +
+      `<div class="trace-tag">Trace ID: ${esc(traceId)} · Gate: ${esc(gate.band)}</div></div>`;
+    const msg = gate.band === 'injection'
+      ? `已拦截该请求：${gate.reason}\n\n（Trace ID: \`${traceId}\`）`
+      : `知识库未找到足够相关的规范条款，已自动拒答以防误导现场操作。\n\n原因：${gate.reason}${kbFilterTag === 'all' ? '' : ` 可切回「全部」分类重试。`}\n\n（Trace ID: \`${traceId}\`）`;
+    pushMsg(ragMsgs, 'assistant', msg);
+    telemetryRing.record({ traceId, mode: 'gate_reject', band: gate.band, ok: true, ms: 0 });
+    return;
   }
+  updateRailDetents(hits.length, false);
+  hits.forEach((h, i) => {
+    const parent = KB[h.parentIdx];
+    const child = KB_CHUNKS[h.childIdx];
+    const d = document.createElement('div');
+    d.className = 'ref-block';
+    d.dataset.citeIdx = String(i + 1);
+    const scoreText = h.mode === 'hybrid'
+      ? `RRF ${h.score.toFixed(4)} · 余弦 ${(h.vecScore || 0).toFixed(3)} · BM25 ${(h.bm25Score || 0).toFixed(2)}`
+      : `BM25 ${(h.bm25Score || h.score || 0).toFixed(2)}`;
+    const snippet = child.text.length > 120 ? child.text.slice(0, 120) + '…' : child.text;
+    d.innerHTML =
+      `<div class="ref-block-head"><b><span class="ref-key">[${i + 1}]</span>${esc(parent.title)}</b><span class="ref-sub">第 ${child.chunkIdx + 1}/${child.chunkTotal} 段</span></div>` +
+      `<div>${esc(snippet)}</div>` +
+      `<div class="ref-block-foot"><span>${scoreText}</span><button type="button" class="ref-toggle" aria-expanded="false">查看整篇规范 ▾</button></div>` +
+      `<div class="ref-parent-body" hidden>${renderParentWithHighlight(parent.text, child.text)}</div>`;
+    const toggleBtn = d.querySelector('.ref-toggle');
+    const fullBody = d.querySelector('.ref-parent-body');
+    toggleBtn.onclick = () => {
+      const expanded = fullBody.hidden;
+      fullBody.hidden = !expanded;
+      toggleBtn.setAttribute('aria-expanded', String(expanded));
+      toggleBtn.textContent = expanded ? '收起整篇规范 ▴' : '查看整篇规范 ▾';
+    };
+    citeBox.appendChild(d);
+  });
+  const traceNote = document.createElement('div');
+  traceNote.className = 'trace-tag';
+  traceNote.textContent = `Trace ID: ${traceId} · Gate: ${gate.band}`;
+  citeBox.appendChild(traceNote);
+
   const bubble = pushMsg(ragMsgs, 'assistant', '');
   const cursor = document.createElement('span');
   cursor.className = 'cursor';
@@ -815,14 +906,19 @@ document.getElementById('ragSend').onclick = async () => {
   ragController = new AbortController();
   setBusy(1);
   try {
-    const ctx = hits.length
-      ? hits.map((h, i) => `【资料${i + 1}】${KB[h.parentIdx].title}\n${KB[h.parentIdx].text}`).join('\n\n')
-      : '（无命中资料）';
-    const messages = [
-      { role: 'system', content: RAG_SYSTEM },
-      { role: 'user', content: `参考资料：\n${ctx}\n\n问题：${q}` }
-    ];
-    await streamLLM({ messages, signal: ragController.signal, onDelta: t => stream.push(t) });
+    const ctx = hits.map((h, i) => `【资料${i + 1}】${KB[h.parentIdx].title}\n${KB[h.parentIdx].text}`).join('\n\n');
+    const budgeted = buildBudgetedMessages({
+      system: RAG_SYSTEM,
+      context: ctx,
+      user: q,
+      maxChars: HARNESS_CONFIG.maxContextChars
+    });
+    await streamLLM({
+      messages: budgeted.messages,
+      traceId,
+      signal: ragController.signal,
+      onDelta: t => stream.push(t)
+    });
     stream.flush();
   } catch (err) {
     if (err?.name === 'AbortError') {
@@ -860,28 +956,63 @@ fetch(dataUrl('data/rag_eval.json'))
   .then(r => r.json())
   .then(e => {
     const specHit1 = document.getElementById('specHit1');
-    if (specHit1 && e.vector) specHit1.innerHTML = `召回 Hit@1 <b>${e.vector.hit_at_1.toFixed(3)}</b>`;
+    const primary = e.hybrid || e.vector;
+    if (specHit1 && primary) specHit1.innerHTML = `召回 Hit@1 <b>${primary.hit_at_1.toFixed(3)}</b>`;
     const evalLimit = document.getElementById('evalLimitText');
-    if (evalLimit && e.knowledge_base && e.vector && e.baseline) {
-      const missCount = (e.vector.misses || []).length;
-      evalLimit.textContent = `当前为 ${e.knowledge_base.docs} 篇父文档 / ${e.knowledge_base.child_chunks || '—'} 个子块 / ${e.queries} 条查询，BGE 向量检索 Hit@1 = ${e.vector.hit_at_1.toFixed(3)}（关键词基线 ${e.baseline.hit_at_1.toFixed(3)}），Top-3 未命中 ${missCount} 条；后续可补 BM25+向量混合检索与 Rerank。`;
+    if (evalLimit && e.knowledge_base && primary && e.baseline) {
+      const missCount = (primary.misses || []).length;
+      const ood = e.ood_eval;
+      const oodPart = ood?.calibrated_dual_gate
+        ? `；并在 ${ood.total} 条域外/注入查询上用精确 AUROC ${ood.auroc.toFixed(4)} 校准双信号门控 ${ood.calibrated_dual_gate.borderline_vec_threshold.toFixed(2)}/${ood.calibrated_dual_gate.strict_vec_threshold.toFixed(2)}（误放行率 ${(ood.calibrated_dual_gate.false_accept_rate * 100).toFixed(1)}%，注入拦截 ${ood.injection_blocked}）。`
+        : '。';
+      evalLimit.textContent = `当前为 ${e.knowledge_base.docs} 篇父文档 / ${e.knowledge_base.child_chunks || '—'} 个子块 / ${e.queries} 条域内查询，混合 RRF Hit@1 = ${primary.hit_at_1.toFixed(3)}（关键词基线 ${e.baseline.hit_at_1.toFixed(3)}），Top-3 未命中 ${missCount} 条${oodPart}`;
     }
     document.getElementById('ragMeta').textContent =
-      `知识库 ${e.knowledge_base.docs} 篇父文档${e.knowledge_base.child_chunks ? ` / ${e.knowledge_base.child_chunks} 个子块（父子切块）` : ''}（平均 ${e.knowledge_base.avg_chars} 字/篇），查询 ${e.queries} 条（含同义改写与口语排障），向量模型 ${e.model || 'bge-small-zh-v1.5'}。`;
+      `知识库 ${e.knowledge_base.docs} 篇父文档${e.knowledge_base.child_chunks ? ` / ${e.knowledge_base.child_chunks} 个子块（父子切块）` : ''}（平均 ${e.knowledge_base.avg_chars} 字/篇），域内查询 ${e.queries} 条${e.ood_eval ? ` / 域外对抗 ${e.ood_eval.total} 条` : ''}，向量模型 ${e.model || 'bge-small-zh-v1.5'}。`;
     const b = e.baseline;
     const v = e.vector;
-    const row = (label, a, c) =>
-      `<tr><td style="text-align:left">${label}</td>${cell(a.toFixed(3))}${cell(`<b>${c.toFixed(3)}</b>`)}` +
-      `<td class="num" style="color:var(--ok)">${c - a >= 0 ? '+' : ''}${(c - a).toFixed(3)}</td></tr>`;
-    document.getElementById('ragMetrics').innerHTML =
-      `<table style="margin-top:4px"><tr><th>指标</th><th>${esc(b.name)}</th><th>${esc(v.name)}</th><th>提升</th></tr>` +
-      row('Hit@1', b.hit_at_1, v.hit_at_1) +
-      row('Hit@3', b.hit_at_3, v.hit_at_3) +
-      row('MRR', b.mrr, v.mrr) +
-      '</table>';
-    const miss = (v.misses && v.misses.length)
-      ? `<div class="hint"><b>向量检索 Top-3 未命中：</b>${v.misses.map(x => esc(x.query)).join('；')}</div>`
-      : '<div class="hint"><b>向量检索 20 条全部命中且排在首位</b>，覆盖了「花斑→槽液」「申请保护→专利」等词面不重叠的查询。</div>';
+    const h = e.hybrid;
+    let tableHtml = '';
+    if (h) {
+      const row3 = (label, a, bv, hv) =>
+        `<tr><td style="text-align:left">${label}</td>${cell(a.toFixed(3))}${cell(bv.toFixed(3))}${cell(`<b>${hv.toFixed(3)}</b>`)}` +
+        `<td class="num" style="color:var(--ok)">${hv - a >= 0 ? '+' : ''}${(hv - a).toFixed(3)}</td></tr>`;
+      tableHtml +=
+        `<table style="margin-top:4px"><tr><th>域内指标（${e.queries} 条）</th><th>${esc(b.name)}</th><th>${esc(v.name)}</th><th>${esc(h.name)}</th><th>较基线</th></tr>` +
+        row3('Hit@1', b.hit_at_1, v.hit_at_1, h.hit_at_1) +
+        row3('Hit@3', b.hit_at_3, v.hit_at_3, h.hit_at_3) +
+        row3('MRR', b.mrr, v.mrr, h.mrr) +
+        '</table>';
+    } else {
+      const row = (label, a, c) =>
+        `<tr><td style="text-align:left">${label}</td>${cell(a.toFixed(3))}${cell(`<b>${c.toFixed(3)}</b>`)}` +
+        `<td class="num" style="color:var(--ok)">${c - a >= 0 ? '+' : ''}${(c - a).toFixed(3)}</td></tr>`;
+      tableHtml +=
+        `<table style="margin-top:4px"><tr><th>指标</th><th>${esc(b.name)}</th><th>${esc(v.name)}</th><th>提升</th></tr>` +
+        row('Hit@1', b.hit_at_1, v.hit_at_1) +
+        row('Hit@3', b.hit_at_3, v.hit_at_3) +
+        row('MRR', b.mrr, v.mrr) +
+        '</table>';
+    }
+
+    if (e.ood_eval?.calibrated_dual_gate) {
+      const ood = e.ood_eval;
+      const lg = ood.legacy_threshold_045;
+      const bs = ood.best_single_cosine;
+      const dg = ood.calibrated_dual_gate;
+      tableHtml +=
+        `<table style="margin-top:14px"><tr><th>域外/注入门控校准（${ood.total} 条 · AUROC ${ood.auroc.toFixed(4)}）</th><th>域内放行</th><th>域外拒答</th><th>误放行率 FAR</th><th>平衡准确率</th></tr>` +
+        `<tr><td>旧单阈值 0.45</td>${cell(lg.in_domain_accept)}${cell(lg.ood_reject)}${cell(`${(lg.false_accept_rate * 100).toFixed(1)}%`)}${cell(lg.balanced_accuracy.toFixed(4))}</tr>` +
+        `<tr><td>最佳单余弦 ${bs.threshold.toFixed(2)}</td>${cell(bs.in_domain_accept)}${cell(bs.ood_reject)}${cell(`${(bs.false_accept_rate * 100).toFixed(1)}%`)}${cell(bs.balanced_accuracy.toFixed(4))}</tr>` +
+        `<tr class="best"><td>双信号门控 ${dg.borderline_vec_threshold.toFixed(2)} / ${dg.strict_vec_threshold.toFixed(2)} + 注入拦截（${esc(ood.injection_blocked)}）</td>${cell(dg.in_domain_accept)}${cell(dg.ood_reject)}${cell(`<b>${(dg.false_accept_rate * 100).toFixed(1)}%</b>`)}${cell(`<b>${dg.balanced_accuracy.toFixed(4)}</b>`)}</tr>` +
+        '</table>';
+    }
+
+    document.getElementById('ragMetrics').innerHTML = tableHtml;
+    const missList = primary?.misses || [];
+    const miss = missList.length
+      ? `<div class="hint"><b>${esc(primary.name)} Top-3 未命中：</b>${missList.map(x => esc(x.query)).join('；')}</div>`
+      : '<div class="hint"><b>全部域内查询均已进入 Top-3。</b></div>';
     document.getElementById('ragMisses').innerHTML = `${miss}<div class="note" style="margin-top:10px">${esc(e.note)}</div>`;
   })
   .catch(() => {
@@ -908,11 +1039,14 @@ document.getElementById('abRun').onclick = async () => {
       const out = {};
       for (const ver of ['V1', 'V2']) {
         prog.textContent = `第 ${i + 1}/${AB_QUESTIONS.length} 题 · ${ver} 生成中…`;
+        const budgeted = buildBudgetedMessages({
+          system: ver === 'V1' ? AB_V1 : AB_V2,
+          context: ctx,
+          user: q,
+          maxChars: HARNESS_CONFIG.maxContextChars
+        });
         out[ver] = await streamLLM({
-          messages: [
-            { role: 'system', content: ver === 'V1' ? AB_V1 : AB_V2 },
-            { role: 'user', content: `参考资料：\n${ctx}\n\n问题：${q}` }
-          ],
+          messages: budgeted.messages,
           signal: abController.signal
         });
       }
@@ -928,7 +1062,7 @@ document.getElementById('abRun').onclick = async () => {
           jsonMode: true
         });
         try {
-          scores[ver] = parseJSONLoose(raw);
+          scores[ver] = validateStructuredJSON('judge', parseJSONLoose(raw)).data;
         } catch {
           scores[ver] = { traceability: 0, groundedness: 0, clarity: 0, comment: '解析失败' };
         }

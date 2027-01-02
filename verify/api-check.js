@@ -145,6 +145,31 @@ try {
     assert.deepEqual(sent.response_format, { type: 'json_object' });
     const outText = await r.text();
     assert.equal(outText, sseBody);
+    assert.ok(r.headers.get('x-trace-id'));
+  });
+
+  await test('透传 X-Trace-Id 并在上游瞬时 503 时重试 1 次成功', async () => {
+    let calls = 0;
+    const sseBody = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n';
+    globalThis.fetch = async (url, init) => {
+      calls += 1;
+      assert.equal(init.headers['X-Trace-Id'], 'tr-test-001');
+      if (calls === 1) {
+        return new Response('busy', { status: 503 });
+      }
+      return new Response(sseBody, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const r = await onRequestPost({
+      request: makeReq(
+        { messages: [{ role: 'user', content: '重试测试' }] },
+        { origin: 'https://example.edgeone.app', 'eo-connecting-ip': '198.51.100.30', 'x-trace-id': 'tr-test-001' }
+      ),
+      env: testEnv
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('x-trace-id'), 'tr-test-001');
+    assert.equal(calls, 2);
   });
 } finally {
   globalThis.fetch = origFetch;

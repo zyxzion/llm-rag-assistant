@@ -10,7 +10,10 @@
     "sync:pages": "node scripts/sync-pages.mjs",
     "test:render": "node verify/render-test.js",
     "test:api": "node verify/api-check.js",
+    "test:scf": "node verify/scf-test.js",
     "test:chunker": "node verify/chunker-test.js",
-    "test:demo": "node verify/demo-llm-test.js"
+    "test:demo": "node verify/demo-llm-test.js",
+    "test:harness": "node verify/harness-eval.js",
+    "test:all": "npm run test:render && npm run test:api && npm run test:scf && npm run test:chunker && npm run test:demo && npm run test:harness"
   }
 }
